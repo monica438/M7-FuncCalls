@@ -1,381 +1,335 @@
-import 'dart:math' as math;
 import 'package:flutter/material.dart';
 
-Color parseColor(String? value, [Color fallback = Colors.black]) {
-  if (value == null || value.trim().isEmpty) return fallback;
-
-  final v = value.trim().toLowerCase();
-
-  const named = {
-    'black': Colors.black,
-    'negre': Colors.black,
-    'negro': Colors.black,
-
-    'white': Colors.white,
-    'blanc': Colors.white,
-    'blanco': Colors.white,
-
-    'red': Colors.red,
-    'vermell': Colors.red,
-    'rojo': Colors.red,
-
-    'green': Colors.green,
-    'verd': Colors.green,
-    'verde': Colors.green,
-
-    'blue': Colors.blue,
-    'blau': Colors.blue,
-    'azul': Colors.blue,
-
-    'yellow': Colors.yellow,
-    'groc': Colors.yellow,
-    'amarillo': Colors.yellow,
-
-    'orange': Colors.orange,
-    'taronja': Colors.orange,
-    'naranja': Colors.orange,
-
-    'purple': Colors.purple,
-    'lila': Colors.purple,
-    'morado': Colors.purple,
-
-    'pink': Colors.pink,
-    'rosa': Colors.pink,
-
-    'grey': Colors.grey,
-    'gray': Colors.grey,
-    'gris': Colors.grey,
-
-    'transparent': Colors.transparent,
-  };
-
-  if (named.containsKey(v)) return named[v]!;
-
-  final hex = v.replaceAll('#', '').replaceAll('0x', '');
-
-  if (hex.length == 6) {
-    final parsed = int.tryParse('ff$hex', radix: 16);
-    if (parsed != null) return Color(parsed);
-  }
-
-  if (hex.length == 8) {
-    final parsed = int.tryParse(hex, radix: 16);
-    if (parsed != null) return Color(parsed);
-  }
-
-  return fallback;
-}
-
 abstract class Drawable {
-  String id;
-  bool selected;
-
-  Drawable({
-    required this.id,
-    this.selected = false,
+  void draw(Canvas canvas);
+  void drawSelected(Canvas canvas) {}
+  bool contains(Offset point);
+  Drawable copyWithPrompt({
+    Color? color,
+    Color? strokeColor,
+    double? strokeWidth,
+    double? scale,
+    Offset? moveTo,
+    double? fontSize,
+    FontWeight? fontWeight,
+    FontStyle? fontStyle,
+    List<Color>? gradientColors,
   });
-
-  void draw(Canvas canvas, Size size);
-
-  Map<String, dynamic> toJson();
-
-  Paint selectionPaint() => Paint()
-    ..color = Colors.deepOrange
-    ..style = PaintingStyle.stroke
-    ..strokeWidth = 2
-    ..strokeCap = StrokeCap.round;
 }
 
-class LineDrawable extends Drawable {
-  Offset start;
-  Offset end;
+class Line extends Drawable {
+  final Offset start;
+  final Offset end;
+  final Color color;
+  final double strokeWidth;
 
-  Color strokeColor;
-  double strokeWidth;
-
-  LineDrawable({
-    required super.id,
+  Line({
     required this.start,
     required this.end,
-    this.strokeColor = Colors.black,
+    this.color = Colors.black,
     this.strokeWidth = 2,
-    super.selected,
   });
 
   @override
-  void draw(Canvas canvas, Size size) {
+  void draw(Canvas canvas) {
     final paint = Paint()
+      ..color = color
+      ..strokeWidth = strokeWidth
+      ..strokeCap = StrokeCap.round
+      ..style = PaintingStyle.stroke;
+    canvas.drawLine(start, end, paint);
+  }
+
+  @override
+  void drawSelected(Canvas canvas) {
+    final paint = Paint()
+      ..color = Colors.blue
+      ..strokeWidth = strokeWidth + 3
+      ..strokeCap = StrokeCap.round
+      ..style = PaintingStyle.stroke;
+    canvas.drawLine(start, end, paint);
+  }
+
+  @override
+  bool contains(Offset point) {
+    final dx = end.dx - start.dx;
+    final dy = end.dy - start.dy;
+    if (dx == 0 && dy == 0) return (point - start).distance <= 10;
+    final t = ((point.dx - start.dx) * dx + (point.dy - start.dy) * dy) /
+        (dx * dx + dy * dy);
+    final clamped = t.clamp(0.0, 1.0);
+    final closest = Offset(start.dx + clamped * dx, start.dy + clamped * dy);
+    return (point - closest).distance <= 10;
+  }
+
+  @override
+  Drawable copyWithPrompt({
+    Color? color,
+    Color? strokeColor,
+    double? strokeWidth,
+    double? scale,
+    Offset? moveTo,
+    double? fontSize,
+    FontWeight? fontWeight,
+    FontStyle? fontStyle,
+    List<Color>? gradientColors,
+  }) {
+    Offset newStart = start;
+    Offset newEnd = end;
+    if (scale != null && scale > 0) {
+      final mid = Offset((start.dx + end.dx) / 2, (start.dy + end.dy) / 2);
+      newStart = mid + (start - mid) * scale;
+      newEnd = mid + (end - mid) * scale;
+    }
+    if (moveTo != null) {
+      final mid = Offset((newStart.dx + newEnd.dx) / 2, (newStart.dy + newEnd.dy) / 2);
+      final delta = moveTo - mid;
+      newStart += delta;
+      newEnd += delta;
+    }
+    return Line(
+      start: newStart,
+      end: newEnd,
+      color: color ?? strokeColor ?? this.color,
+      strokeWidth: strokeWidth ?? this.strokeWidth,
+    );
+  }
+}
+
+class Rectangle extends Drawable {
+  final Offset topLeft;
+  final Offset bottomRight;
+  final Color color;
+  final Color strokeColor;
+  final double strokeWidth;
+  final List<Color>? gradientColors;
+
+  Rectangle({
+    required this.topLeft,
+    required this.bottomRight,
+    this.color = Colors.red,
+    this.strokeColor = Colors.black,
+    this.strokeWidth = 2,
+    this.gradientColors,
+  });
+
+  Rect get rect => Rect.fromPoints(topLeft, bottomRight);
+
+  @override
+  void draw(Canvas canvas) {
+    final r = rect;
+    final fillPaint = Paint()..style = PaintingStyle.fill;
+    if (gradientColors != null && gradientColors!.length >= 2) {
+      fillPaint.shader = LinearGradient(
+        colors: gradientColors!,
+        begin: Alignment.topLeft,
+        end: Alignment.bottomRight,
+      ).createShader(r);
+    } else {
+      fillPaint.color = color;
+    }
+    canvas.drawRect(r, fillPaint);
+
+    final borderPaint = Paint()
       ..color = strokeColor
       ..strokeWidth = strokeWidth
-      ..strokeCap = StrokeCap.round;
-
-    canvas.drawLine(start, end, paint);
-
-    if (selected) {
-      canvas.drawCircle(start, 5, selectionPaint());
-      canvas.drawCircle(end, 5, selectionPaint());
-    }
+      ..style = PaintingStyle.stroke;
+    canvas.drawRect(r, borderPaint);
   }
 
   @override
-  Map<String, dynamic> toJson() => {
-        'id': id,
-        'type': 'line',
-        'x1': start.dx,
-        'y1': start.dy,
-        'x2': end.dx,
-        'y2': end.dy,
-        'strokeWidth': strokeWidth,
-      };
-}
-
-enum FillGradientType {
-  none,
-  linear,
-  radial,
-}
-
-FillGradientType parseGradientType(String? value) {
-  switch ((value ?? '').toLowerCase()) {
-    case 'linear':
-    case 'lineal':
-      return FillGradientType.linear;
-
-    case 'radial':
-      return FillGradientType.radial;
-
-    default:
-      return FillGradientType.none;
-  }
-}
-
-class RectangleDrawable extends Drawable {
-  Rect rect;
-
-  Color strokeColor;
-  double strokeWidth;
-
-  Color fillColor;
-
-  FillGradientType gradientType;
-  Color gradientFrom;
-  Color gradientTo;
-
-  RectangleDrawable({
-    required super.id,
-    required this.rect,
-    this.strokeColor = Colors.black,
-    this.strokeWidth = 2,
-    this.fillColor = Colors.transparent,
-    this.gradientType = FillGradientType.none,
-    this.gradientFrom = Colors.white,
-    this.gradientTo = Colors.blue,
-    super.selected,
-  });
-
-  @override
-  void draw(Canvas canvas, Size size) {
-    final fillPaint = Paint()
-      ..style = PaintingStyle.fill;
-
-    if (gradientType == FillGradientType.linear) {
-      fillPaint.shader = LinearGradient(
-        colors: [gradientFrom, gradientTo],
-      ).createShader(rect);
-
-      canvas.drawRect(rect, fillPaint);
-    } else if (gradientType == FillGradientType.radial) {
-      fillPaint.shader = RadialGradient(
-        colors: [gradientFrom, gradientTo],
-      ).createShader(rect);
-
-      canvas.drawRect(rect, fillPaint);
-    } else if (fillColor != Colors.transparent) {
-      fillPaint.color = fillColor;
-      canvas.drawRect(rect, fillPaint);
-    }
-
-    if (strokeWidth > 0) {
-      final strokePaint = Paint()
-        ..color = strokeColor
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = strokeWidth;
-
-      canvas.drawRect(rect, strokePaint);
-    }
-
-    if (selected) {
-      canvas.drawRect(rect.inflate(4), selectionPaint());
-    }
+  void drawSelected(Canvas canvas) {
+    final paint = Paint()
+      ..color = Colors.blue
+      ..strokeWidth = 3
+      ..style = PaintingStyle.stroke;
+    canvas.drawRect(rect.inflate(5), paint);
   }
 
   @override
-  Map<String, dynamic> toJson() => {
-        'id': id,
-        'type': 'rectangle',
-        'x': rect.left,
-        'y': rect.top,
-        'width': rect.width,
-        'height': rect.height,
-      };
+  bool contains(Offset point) => rect.contains(point);
+
+  @override
+  Drawable copyWithPrompt({
+    Color? color,
+    Color? strokeColor,
+    double? strokeWidth,
+    double? scale,
+    Offset? moveTo,
+    double? fontSize,
+    FontWeight? fontWeight,
+    FontStyle? fontStyle,
+    List<Color>? gradientColors,
+  }) {
+    Rect r = rect;
+    if (scale != null && scale > 0) {
+      final c = r.center;
+      r = Rect.fromCenter(center: c, width: r.width * scale, height: r.height * scale);
+    }
+    if (moveTo != null) {
+      r = Rect.fromCenter(center: moveTo, width: r.width, height: r.height);
+    }
+    return Rectangle(
+      topLeft: r.topLeft,
+      bottomRight: r.bottomRight,
+      color: color ?? this.color,
+      strokeColor: strokeColor ?? this.strokeColor,
+      strokeWidth: strokeWidth ?? this.strokeWidth,
+      gradientColors: gradientColors ?? this.gradientColors,
+    );
+  }
 }
 
-class CircleDrawable extends Drawable {
-  Offset center;
+class Circle extends Drawable {
+  final Offset center;
+  final double radius;
+  final Color color;
+  final Color strokeColor;
+  final double strokeWidth;
+  final List<Color>? gradientColors;
 
-  double radius;
-
-  Color strokeColor;
-  double strokeWidth;
-
-  Color fillColor;
-
-  FillGradientType gradientType;
-  Color gradientFrom;
-  Color gradientTo;
-
-  CircleDrawable({
-    required super.id,
+  Circle({
     required this.center,
     required this.radius,
+    this.color = Colors.red,
     this.strokeColor = Colors.black,
     this.strokeWidth = 2,
-    this.fillColor = Colors.transparent,
-    this.gradientType = FillGradientType.none,
-    this.gradientFrom = Colors.white,
-    this.gradientTo = Colors.blue,
-    super.selected,
+    this.gradientColors,
   });
 
   @override
-  void draw(Canvas canvas, Size size) {
-    final bounds = Rect.fromCircle(
-      center: center,
-      radius: radius,
-    );
-
-    final fillPaint = Paint()
-      ..style = PaintingStyle.fill;
-
-    if (gradientType == FillGradientType.linear) {
+  void draw(Canvas canvas) {
+    final area = Rect.fromCircle(center: center, radius: radius);
+    final fillPaint = Paint()..style = PaintingStyle.fill;
+    if (gradientColors != null && gradientColors!.length >= 2) {
       fillPaint.shader = LinearGradient(
-        colors: [gradientFrom, gradientTo],
-      ).createShader(bounds);
-
-      canvas.drawCircle(center, radius, fillPaint);
-    } else if (gradientType == FillGradientType.radial) {
-      fillPaint.shader = RadialGradient(
-        colors: [gradientFrom, gradientTo],
-      ).createShader(bounds);
-
-      canvas.drawCircle(center, radius, fillPaint);
-    } else if (fillColor != Colors.transparent) {
-      fillPaint.color = fillColor;
-      canvas.drawCircle(center, radius, fillPaint);
+        colors: gradientColors!,
+        begin: Alignment.topLeft,
+        end: Alignment.bottomRight,
+      ).createShader(area);
+    } else {
+      fillPaint.color = color;
     }
+    canvas.drawCircle(center, radius, fillPaint);
 
-    if (strokeWidth > 0) {
-      final strokePaint = Paint()
-        ..color = strokeColor
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = strokeWidth;
-
-      canvas.drawCircle(center, radius, strokePaint);
-    }
-
-    if (selected) {
-      canvas.drawCircle(
-        center,
-        radius + 4,
-        selectionPaint(),
-      );
-    }
+    final borderPaint = Paint()
+      ..color = strokeColor
+      ..strokeWidth = strokeWidth
+      ..style = PaintingStyle.stroke;
+    canvas.drawCircle(center, radius, borderPaint);
   }
 
   @override
-  Map<String, dynamic> toJson() => {
-        'id': id,
-        'type': 'circle',
-        'cx': center.dx,
-        'cy': center.dy,
-        'radius': radius,
-      };
+  void drawSelected(Canvas canvas) {
+    final paint = Paint()
+      ..color = Colors.blue
+      ..strokeWidth = 3
+      ..style = PaintingStyle.stroke;
+    canvas.drawCircle(center, radius + 5, paint);
+  }
+
+  @override
+  bool contains(Offset point) => (point - center).distance <= radius;
+
+  @override
+  Drawable copyWithPrompt({
+    Color? color,
+    Color? strokeColor,
+    double? strokeWidth,
+    double? scale,
+    Offset? moveTo,
+    double? fontSize,
+    FontWeight? fontWeight,
+    FontStyle? fontStyle,
+    List<Color>? gradientColors,
+  }) {
+    return Circle(
+      center: moveTo ?? center,
+      radius: scale != null && scale > 0 ? radius * scale : radius,
+      color: color ?? this.color,
+      strokeColor: strokeColor ?? this.strokeColor,
+      strokeWidth: strokeWidth ?? this.strokeWidth,
+      gradientColors: gradientColors ?? this.gradientColors,
+    );
+  }
 }
 
-class TextDrawable extends Drawable {
-  String text;
+class TextElement extends Drawable {
+  final String text;
+  final Offset position;
+  final Color color;
+  final double fontSize;
+  final FontWeight fontWeight;
+  final FontStyle fontStyle;
 
-  Offset position;
-
-  Color color;
-
-  double fontSize;
-
-  String fontFamily;
-
-  bool bold;
-  bool italic;
-
-  TextDrawable({
-    required super.id,
+  TextElement({
     required this.text,
     required this.position,
     this.color = Colors.black,
-    this.fontSize = 24,
-    this.fontFamily = 'Arial',
-    this.bold = false,
-    this.italic = false,
-    super.selected,
+    this.fontSize = 18,
+    this.fontWeight = FontWeight.normal,
+    this.fontStyle = FontStyle.normal,
   });
 
   @override
-  void draw(Canvas canvas, Size size) {
-    final textPainter = TextPainter(
+  void draw(Canvas canvas) {
+    final painter = TextPainter(
       text: TextSpan(
         text: text,
         style: TextStyle(
           color: color,
           fontSize: fontSize,
-          fontFamily: fontFamily,
-          fontWeight: bold
-              ? FontWeight.bold
-              : FontWeight.normal,
-          fontStyle: italic
-              ? FontStyle.italic
-              : FontStyle.normal,
+          fontWeight: fontWeight,
+          fontStyle: fontStyle,
         ),
       ),
       textDirection: TextDirection.ltr,
     )..layout();
-
-    final safePosition = Offset(
-      position.dx.clamp(
-        0,
-        math.max(0, size.width - textPainter.width),
-      ).toDouble(),
-
-      position.dy.clamp(
-        0,
-        math.max(0, size.height - textPainter.height),
-      ).toDouble(),
-    );
-
-    textPainter.paint(canvas, safePosition);
-
-    if (selected) {
-      canvas.drawRect(
-        safePosition & textPainter.size,
-        selectionPaint(),
-      );
-    }
+    painter.paint(canvas, position);
   }
 
   @override
-  Map<String, dynamic> toJson() => {
-        'id': id,
-        'type': 'text',
-        'text': text,
-        'x': position.dx,
-        'y': position.dy,
-      };
+  void drawSelected(Canvas canvas) {
+    final painter = TextPainter(
+      text: TextSpan(text: text, style: TextStyle(fontSize: fontSize)),
+      textDirection: TextDirection.ltr,
+    )..layout();
+    final rect = Rect.fromLTWH(position.dx, position.dy, painter.width, painter.height).inflate(5);
+    final paint = Paint()
+      ..color = Colors.blue
+      ..strokeWidth = 2
+      ..style = PaintingStyle.stroke;
+    canvas.drawRect(rect, paint);
+  }
+
+  @override
+  bool contains(Offset point) {
+    final painter = TextPainter(
+      text: TextSpan(text: text, style: TextStyle(fontSize: fontSize)),
+      textDirection: TextDirection.ltr,
+    )..layout();
+    return Rect.fromLTWH(position.dx, position.dy, painter.width, painter.height).inflate(8).contains(point);
+  }
+
+  @override
+  Drawable copyWithPrompt({
+    Color? color,
+    Color? strokeColor,
+    double? strokeWidth,
+    double? scale,
+    Offset? moveTo,
+    double? fontSize,
+    FontWeight? fontWeight,
+    FontStyle? fontStyle,
+    List<Color>? gradientColors,
+  }) {
+    return TextElement(
+      text: text,
+      position: moveTo ?? position,
+      color: color ?? this.color,
+      fontSize: fontSize ?? (scale != null && scale > 0 ? this.fontSize * scale : this.fontSize),
+      fontWeight: fontWeight ?? this.fontWeight,
+      fontStyle: fontStyle ?? this.fontStyle,
+    );
+  }
 }

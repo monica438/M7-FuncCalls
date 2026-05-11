@@ -3,21 +3,18 @@ import 'drawable.dart';
 
 class CanvasPainter extends CustomPainter {
   final List<Drawable> drawables;
+  final int? selectedIndex;
 
-  CanvasPainter({required this.drawables});
+  CanvasPainter({required this.drawables, this.selectedIndex});
 
   @override
   void paint(Canvas canvas, Size size) {
-    canvas.save();
-
-    // Impide pintar fuera del canvas
-    canvas.clipRect(Offset.zero & size);
-
-    for (final drawable in drawables) {
-      drawable.draw(canvas, size);
+    for (int i = 0; i < drawables.length; i++) {
+      drawables[i].draw(canvas);
+      if (selectedIndex == i) {
+        drawables[i].drawSelected(canvas);
+      }
     }
-
-    canvas.restore();
   }
 
   @override

@@ -1,9 +1,8 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:math' as math;
+import 'dart:math';
 
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/io_client.dart';
@@ -12,38 +11,29 @@ import 'constants.dart';
 import 'drawable.dart';
 
 const functionCallingModel = 'granite3.3:2b';
-const jsonFixModel = 'granite3.3:2b';
 
 class AppData extends ChangeNotifier {
-  String _responseText =
-      "Benvingut. Demana dibuixos com: "
-      "'dibuixa un cercle blau al centre', "
-      "'fes una línia diagonal vermella de gruix 5', "
-      "'posa el text Hola en negreta a la meitat'.";
-
+  String _responseText = 'Listo. Escribe un prompt para dibujar o selecciona una figura y pide cambios.';
   bool _isLoading = false;
 
   http.Client? _client;
   IOClient? _ioClient;
   HttpClient? _httpClient;
-
   StreamSubscription<String>? _streamSubscription;
 
-  final List<Drawable> drawables = [];
-
-  String? selectedId;
-
-  int _nextId = 1;
-
-  double canvasWidth = 900;
+  double canvasWidth = 800;
   double canvasHeight = 600;
 
-  String get responseText =>
-      _isLoading
-          ? "Esperant ...\n\n$_responseText"
-          : _responseText;
+  final List<Drawable> drawables = [];
+  int? _selectedIndex;
 
+  String get responseText => _isLoading ? 'Procesando...' : _responseText;
   bool get isLoading => _isLoading;
+  int? get selectedShapeIndex => _selectedIndex;
+  Drawable? get selectedShape =>
+      _selectedIndex != null && _selectedIndex! >= 0 && _selectedIndex! < drawables.length
+          ? drawables[_selectedIndex!]
+          : null;
 
   AppData() {
     _httpClient = HttpClient();
@@ -51,641 +41,458 @@ class AppData extends ChangeNotifier {
     _client = _ioClient;
   }
 
-  // =========================================================
-  // STATE
-  // =========================================================
-
   void setLoading(bool value) {
     _isLoading = value;
     notifyListeners();
   }
 
-  void _append(String text) {
-    _responseText = '$_responseText\n$text';
+  void _log(String msg) {
+    _responseText = msg;
     notifyListeners();
   }
 
-  String _newId(String prefix) => '$prefix${_nextId++}';
-
-  // =========================================================
-  // SAFE CANVAS HELPERS
-  // =========================================================
-
-  double _clamp(double v, double min, double max) {
-    if (max < min) return min;
-    return math.max(min, math.min(max, v));
+  void addDrawable(Drawable drawable) {
+    drawables.add(drawable);
+    _selectedIndex = drawables.length - 1;
+    notifyListeners();
   }
 
-  double _safeStroke(double value) {
-    return _clamp(
-      value.isFinite ? value : 2,
-      0,
-      80,
-    );
+  void selectShape(int index) {
+    if (index >= 0 && index < drawables.length) {
+      _selectedIndex = index;
+      _log('Figura ${index + 1} seleccionada. Ahora puedes escribir un prompt para modificarla.');
+    }
   }
 
-  Offset _clampPoint(
-    Offset p, {
-    double inset = 0,
+  void deselectShape() {
+    _selectedIndex = null;
+    _log('Sin figura seleccionada.');
+  }
+
+  void selectLast() {
+    if (drawables.isNotEmpty) {
+      _selectedIndex = drawables.length - 1;
+      _log('Seleccionada la última figura.');
+    }
+  }
+
+  void selectShapeAtPosition(Offset position) {
+    for (int i = drawables.length - 1; i >= 0; i--) {
+      if (drawables[i].contains(position)) {
+        selectShape(i);
+        return;
+      }
+    }
+    deselectShape();
+  }
+
+  void deleteSelectedShape() {
+    if (_selectedIndex == null || _selectedIndex! >= drawables.length) return;
+    drawables.removeAt(_selectedIndex!);
+    _selectedIndex = null;
+    _log('Figura seleccionada borrada.');
+  }
+
+  void modifySelected({
+    Color? color,
+    Color? strokeColor,
+    double? strokeWidth,
+    double? scale,
+    Offset? moveTo,
+    double? fontSize,
+    FontWeight? fontWeight,
+    FontStyle? fontStyle,
+    List<Color>? gradientColors,
   }) {
-    return Offset(
-      _clamp(
-        p.dx,
-        inset,
-        canvasWidth - inset,
-      ),
-      _clamp(
-        p.dy,
-        inset,
-        canvasHeight - inset,
-      ),
-    );
-  }
+    if (_selectedIndex == null || _selectedIndex! >= drawables.length) {
+      _log('No hay ninguna figura seleccionada. Haz click en una figura o pide “selecciona la última”.');
+      return;
+    }
 
-  LineDrawable _safeLine({
-    required String id,
-    required Offset start,
-    required Offset end,
-    required Color strokeColor,
-    required double strokeWidth,
-  }) {
-    final sw = _safeStroke(strokeWidth);
-
-    final inset = sw / 2;
-
-    return LineDrawable(
-      id: id,
-      start: _clampPoint(start, inset: inset),
-      end: _clampPoint(end, inset: inset),
+    drawables[_selectedIndex!] = drawables[_selectedIndex!].copyWithPrompt(
+      color: color,
       strokeColor: strokeColor,
-      strokeWidth: sw,
+      strokeWidth: strokeWidth,
+      scale: scale,
+      moveTo: moveTo,
+      fontSize: fontSize,
+      fontWeight: fontWeight,
+      fontStyle: fontStyle,
+      gradientColors: gradientColors,
     );
+    _log('Figura seleccionada modificada.');
   }
 
-  Rect _safeRect(
-    double x,
-    double y,
-    double w,
-    double h,
-    double strokeWidth,
-  ) {
-    final sw = _safeStroke(strokeWidth);
-
-    final inset = sw / 2;
-
-    final double maxW = math.max(
-      1.0,
-      canvasWidth - inset * 2,
-    ).toDouble();
-
-    final double maxH = math.max(
-      1.0,
-      canvasHeight - inset * 2,
-    ).toDouble();
-
-    final safeW = _clamp(
-      w.abs(),
-      1,
-      maxW,
-    );
-
-    final safeH = _clamp(
-      h.abs(),
-      1,
-      maxH,
-    );
-
-    final safeX = _clamp(
-      x,
-      inset,
-      canvasWidth - inset - safeW,
-    );
-
-    final safeY = _clamp(
-      y,
-      inset,
-      canvasHeight - inset - safeH,
-    );
-
-    return Rect.fromLTWH(
-      safeX,
-      safeY,
-      safeW,
-      safeH,
-    );
+  void cancelRequests() {
+    _streamSubscription?.cancel();
+    _httpClient?.close(force: true);
+    _httpClient = HttpClient();
+    _ioClient = IOClient(_httpClient!);
+    _client = _ioClient;
+    setLoading(false);
+    _log('Petición cancelada.');
   }
 
-  CircleDrawable _safeCircle({
-    required String id,
-    required Offset center,
-    required double radius,
-    required Color strokeColor,
-    required double strokeWidth,
-    required Color fillColor,
-    required FillGradientType gradientType,
-    required Color gradientFrom,
-    required Color gradientTo,
-  }) {
-    final sw = _safeStroke(strokeWidth);
+  Future<void> callWithCustomTools({required String userPrompt}) async {
+    final prompt = userPrompt.trim();
+    if (prompt.isEmpty) return;
 
-    final inset = sw / 2;
-
-    final double maxRadius = math.max(
-      1.0,
-      math.min(canvasWidth, canvasHeight) / 2 - inset,
-    ).toDouble();
-
-    final safeRadius = _clamp(
-      radius.abs(),
-      1,
-      maxRadius,
-    );
-
-    final safeCenter = Offset(
-      _clamp(
-        center.dx,
-        safeRadius + inset,
-        canvasWidth - safeRadius - inset,
-      ),
-      _clamp(
-        center.dy,
-        safeRadius + inset,
-        canvasHeight - safeRadius - inset,
-      ),
-    );
-
-    return CircleDrawable(
-      id: id,
-      center: safeCenter,
-      radius: safeRadius,
-      strokeColor: strokeColor,
-      strokeWidth: sw,
-      fillColor: fillColor,
-      gradientType: gradientType,
-      gradientFrom: gradientFrom,
-      gradientTo: gradientTo,
-    );
-  }
-
-  Offset _safeTextPosition(Offset p) {
-    return Offset(
-      _clamp(p.dx, 0, canvasWidth),
-      _clamp(p.dy, 0, canvasHeight),
-    );
-  }
-
-  void _keepDrawableInsideCanvas(Drawable d) {
-    if (d is LineDrawable) {
-      final safe = _safeLine(
-        id: d.id,
-        start: d.start,
-        end: d.end,
-        strokeColor: d.strokeColor,
-        strokeWidth: d.strokeWidth,
-      );
-
-      d.start = safe.start;
-      d.end = safe.end;
-      d.strokeWidth = safe.strokeWidth;
-    }
-
-    else if (d is RectangleDrawable) {
-      d.strokeWidth = _safeStroke(d.strokeWidth);
-
-      d.rect = _safeRect(
-        d.rect.left,
-        d.rect.top,
-        d.rect.width,
-        d.rect.height,
-        d.strokeWidth,
-      );
-    }
-
-    else if (d is CircleDrawable) {
-      final safe = _safeCircle(
-        id: d.id,
-        center: d.center,
-        radius: d.radius,
-        strokeColor: d.strokeColor,
-        strokeWidth: d.strokeWidth,
-        fillColor: d.fillColor,
-        gradientType: d.gradientType,
-        gradientFrom: d.gradientFrom,
-        gradientTo: d.gradientTo,
-      );
-
-      d.center = safe.center;
-      d.radius = safe.radius;
-      d.strokeWidth = safe.strokeWidth;
-    }
-
-    else if (d is TextDrawable) {
-      d.position = _safeTextPosition(d.position);
-
-      d.fontSize = _clamp(
-        d.fontSize,
-        6,
-        200,
-      );
-    }
-  }
-
-  // =========================================================
-  // ARGUMENT HELPERS
-  // =========================================================
-
-  String _arg(
-    Map<String, dynamic> p,
-    String key, [
-    String fallback = '',
-  ]) {
-    return (p[key] ?? fallback).toString();
-  }
-
-  double _doubleArg(
-    Map<String, dynamic> p,
-    String key,
-    double fallback, {
-    bool isX = true,
-  }) {
-    if (!p.containsKey(key)) return fallback;
-
-    return _coord(
-      p[key],
-      isX: isX,
-      fallback: fallback,
-    );
-  }
-
-  double _numArg(
-    Map<String, dynamic> p,
-    String key,
-    double fallback,
-  ) {
-    final v = p[key];
-
-    if (v is num) return v.toDouble();
-
-    final txt = v?.toString().replaceAll(',', '.').trim() ?? '';
-
-    final match = RegExp(r'-?\d+(\.\d+)?').firstMatch(txt);
-
-    return match == null
-        ? fallback
-        : double.tryParse(match.group(0)!) ?? fallback;
-  }
-
-  bool _boolArg(
-    Map<String, dynamic> p,
-    String key,
-    bool fallback,
-  ) {
-    final v = p[key];
-
-    if (v is bool) return v;
-
-    final txt = v?.toString().toLowerCase() ?? '';
-
-    if (['true', 'si', 'sí', 'yes', 'bold'].contains(txt)) {
-      return true;
-    }
-
-    if (['false', 'no'].contains(txt)) {
-      return false;
-    }
-
-    return fallback;
-  }
-
-  double _coord(
-    dynamic value, {
-    required bool isX,
-    required double fallback,
-  }) {
-    final max = isX
-        ? canvasWidth
-        : canvasHeight;
-
-    if (value is num) {
-      return value.toDouble();
-    }
-
-    final text = value?.toString().toLowerCase().trim() ?? '';
-
-    if (text.isEmpty) {
-      return fallback;
-    }
-
-    if (text.contains('%')) {
-      final n = _extractNumber(text, fallback: 0);
-
-      return max * n / 100.0;
-    }
-
-    if ([
-      'centre',
-      'centro',
-      'center',
-      'meitat',
-      'mitad',
-      'half'
-    ].any(text.contains)) {
-      return max / 2;
-    }
-
-    return _extractNumber(
-      text,
-      fallback: fallback,
-    );
-  }
-
-  double _extractNumber(
-    String text, {
-    required double fallback,
-  }) {
-    final match = RegExp(r'-?\d+(\.\d+)?')
-        .firstMatch(text.replaceAll(',', '.'));
-
-    return match == null
-        ? fallback
-        : double.tryParse(match.group(0)!) ?? fallback;
-  }
-
-  // =========================================================
-  // MAIN FUNCTION
-  // =========================================================
-
-  Future<void> callWithCustomTools({
-    required String userPrompt,
-  }) async {
     setLoading(true);
 
+    final selectedInfo = selectedShape == null
+        ? 'No selected shape.'
+        : 'There is a selected shape at index $_selectedIndex. If the user asks to change/modify/recolor/move/resize/delete, call modify_selected or delete_selected.';
+
+    final systemPrompt = '''
+You are controlling a Flutter drawing canvas with tool calls only.
+Canvas width: $canvasWidth. Canvas height: $canvasHeight.
+$selectedInfo
+Important rules:
+- If user requests a color, pass it in the color argument, not as text.
+- Circles and rectangles are filled by default.
+- Use Spanish/Catalan color words if the user uses them.
+- If a shape is selected and the prompt asks to change it, use modify_selected instead of drawing a new one.
+- Understand relative positions: center/mitad = canvas center, left/right/top/bottom using the canvas size.
+''';
+
     try {
-      await _fallbackLocalDrawing(userPrompt);
-    } catch (e) {
-      _append('Error: $e');
+      final response = await _client!
+          .post(
+            Uri.parse('http://localhost:11434/api/chat'),
+            headers: {'Content-Type': 'application/json'},
+            body: jsonEncode({
+              'model': functionCallingModel,
+              'stream': false,
+              'messages': [
+                {'role': 'system', 'content': systemPrompt},
+                {'role': 'user', 'content': prompt},
+              ],
+              'tools': tools,
+            }),
+          )
+          .timeout(const Duration(seconds: 30));
+
+      bool usedTools = false;
+      if (response.statusCode == 200) {
+        final decoded = jsonDecode(response.body);
+        final toolCalls = decoded['message']?['tool_calls'];
+        if (toolCalls is List && toolCalls.isNotEmpty) {
+          usedTools = true;
+          for (final call in toolCalls) {
+            final fn = call['function'];
+            if (fn is Map<String, dynamic>) {
+              await _processFunctionCall(fn);
+            }
+          }
+        }
+      }
+
+      if (!usedTools) {
+        _applyLocalPrompt(prompt);
+      }
+    } catch (_) {
+      _applyLocalPrompt(prompt);
     } finally {
       setLoading(false);
     }
   }
 
-  // =========================================================
-  // LOCAL DRAWING
-  // =========================================================
+  Future<void> _processFunctionCall(Map<String, dynamic> functionCall) async {
+    final name = functionCall['name']?.toString() ?? '';
+    dynamic args = functionCall['arguments'];
+    if (args is String) {
+      try {
+        args = jsonDecode(args);
+      } catch (_) {
+        args = <String, dynamic>{};
+      }
+    }
+    final p = args is Map<String, dynamic> ? args : <String, dynamic>{};
 
-  Future<void> _fallbackLocalDrawing(String prompt) async {
-    final t = prompt.toLowerCase();
+    switch (name) {
+      case 'draw_circle':
+        _drawCircle(p);
+        break;
+      case 'draw_rectangle':
+        _drawRectangle(p);
+        break;
+      case 'draw_line':
+        _drawLine(p);
+        break;
+      case 'draw_text':
+        _drawText(p);
+        break;
+      case 'modify_selected':
+        _modifyFromArgs(p);
+        break;
+      case 'delete_selected':
+        deleteSelectedShape();
+        break;
+      case 'select_last':
+        selectLast();
+        break;
+      default:
+        _log('La IA no devolvió una función válida. He intentado interpretarlo localmente.');
+    }
+  }
 
-    final strokeColor = _guessColor(t);
-
-    final fillColor = _guessFillColor(t);
-
-    final strokeWidth = _guessStrokeWidth(
-      t,
-      fallback: 3,
+  void _drawCircle(Map<String, dynamic> p) {
+    final center = Offset(
+      _num(p['x'], canvasWidth / 2),
+      _num(p['y'], canvasHeight / 2),
     );
-
-    // ==========================================
-    // LINE
-    // ==========================================
-
-    if (t.contains('line')) {
-      final id = _newId('line');
-
-      final line = _safeLine(
-        id: id,
-
-        start: const Offset(0, 0),
-
-        end: Offset(
-          canvasWidth,
-          canvasHeight,
-        ),
-
-        strokeColor: parseColor(strokeColor),
-
-        strokeWidth: strokeWidth,
-      );
-
-      drawables.add(line);
-
-      _select(id);
-
-      _append('Línia creada: $id');
-
-      notifyListeners();
-
-      return;
-    }
-
-    // ==========================================
-    // RECTANGLE
-    // ==========================================
-
-    if (t.contains('rectangle') ||
-        t.contains('quadre')) {
-      final id = _newId('rect');
-
-      final rect = RectangleDrawable(
-        id: id,
-
-        rect: _safeRect(
-          100,
-          100,
-          250,
-          150,
-          strokeWidth,
-        ),
-
-        strokeColor: parseColor(strokeColor),
-
-        strokeWidth: strokeWidth,
-
-        fillColor: parseColor(
-          fillColor,
-          Colors.transparent,
-        ),
-      );
-
-      drawables.add(rect);
-
-      _select(id);
-
-      _append('Rectangle creat: $id');
-
-      notifyListeners();
-
-      return;
-    }
-
-    // ==========================================
-    // CIRCLE
-    // ==========================================
-
-    if (t.contains('circle') ||
-        t.contains('cercle')) {
-      final id = _newId('circle');
-
-      final circle = _safeCircle(
-        id: id,
-
-        center: Offset(
-          canvasWidth / 2,
-          canvasHeight / 2,
-        ),
-
-        radius: 80,
-
-        strokeColor: parseColor(strokeColor),
-
-        strokeWidth: strokeWidth,
-
-        fillColor: parseColor(
-          fillColor,
-          Colors.transparent,
-        ),
-
-        gradientType: FillGradientType.none,
-
-        gradientFrom: Colors.white,
-
-        gradientTo: Colors.blue,
-      );
-
-      drawables.add(circle);
-
-      _select(id);
-
-      _append('Cercle creat: $id');
-
-      notifyListeners();
-
-      return;
-    }
-
-    // ==========================================
-    // TEXT
-    // ==========================================
-
-    if (t.contains('text') ||
-        t.contains('texto')) {
-      final id = _newId('text');
-
-      final text = TextDrawable(
-        id: id,
-
-        text: 'Hola',
-
-        position: _safeTextPosition(
-          Offset(
-            canvasWidth / 2,
-            canvasHeight / 2,
-          ),
-        ),
-
-        color: parseColor(strokeColor),
-
-        fontSize: 32,
-      );
-
-      drawables.add(text);
-
-      _select(id);
-
-      _append('Text creat: $id');
-
-      notifyListeners();
-
-      return;
-    }
+    addDrawable(Circle(
+      center: center,
+      radius: max(1, _num(p['radius'], 50)),
+      color: parseColor(p['color'], fallback: Colors.red),
+      strokeColor: parseColor(p['strokeColor'], fallback: Colors.black),
+      strokeWidth: _num(p['strokeWidth'], 2),
+      gradientColors: parseGradientColors(p['gradientColors']),
+    ));
+    _log('Círculo dibujado.');
   }
 
-  // =========================================================
-  // UPDATE
-  // =========================================================
-
-  void _updateDrawable(
-    Drawable d,
-    Map<String, dynamic> p,
-  ) {
-    if (d is RectangleDrawable) {
-      d.rect = _safeRect(
-        _doubleArg(p, 'x', d.rect.left),
-        _doubleArg(p, 'y', d.rect.top, isX: false),
-        _doubleArg(p, 'width', d.rect.width),
-        _doubleArg(p, 'height', d.rect.height, isX: false),
-        d.strokeWidth,
-      );
-    }
-
-    _keepDrawableInsideCanvas(d);
-
-    notifyListeners();
+  void _drawRectangle(Map<String, dynamic> p) {
+    final x1 = _num(p['topLeftX'], canvasWidth * 0.25);
+    final y1 = _num(p['topLeftY'], canvasHeight * 0.25);
+    final x2 = _num(p['bottomRightX'], canvasWidth * 0.75);
+    final y2 = _num(p['bottomRightY'], canvasHeight * 0.75);
+    addDrawable(Rectangle(
+      topLeft: Offset(x1, y1),
+      bottomRight: Offset(x2, y2),
+      color: parseColor(p['color'], fallback: Colors.green),
+      strokeColor: parseColor(p['strokeColor'], fallback: Colors.black),
+      strokeWidth: _num(p['strokeWidth'], 2),
+      gradientColors: parseGradientColors(p['gradientColors']),
+    ));
+    _log('Rectángulo/cuadrado dibujado.');
   }
 
-  // =========================================================
-  // HELPERS
-  // =========================================================
+  void _drawLine(Map<String, dynamic> p) {
+    addDrawable(Line(
+      start: Offset(_num(p['startX'], 30), _num(p['startY'], 30)),
+      end: Offset(_num(p['endX'], canvasWidth - 30), _num(p['endY'], canvasHeight - 30)),
+      color: parseColor(p['color'], fallback: Colors.black),
+      strokeWidth: _num(p['strokeWidth'], 3),
+    ));
+    _log('Línea dibujada.');
+  }
 
-  Drawable? _find(String? id) {
-    if (id == null) return null;
+  void _drawText(Map<String, dynamic> p) {
+    addDrawable(TextElement(
+      text: p['text']?.toString() ?? 'Texto',
+      position: Offset(_num(p['x'], canvasWidth / 2), _num(p['y'], canvasHeight / 2)),
+      color: parseColor(p['color'], fallback: Colors.black),
+      fontSize: _num(p['fontSize'], 24),
+      fontWeight: parseFontWeight(p['fontWeight']),
+      fontStyle: parseFontStyle(p['fontStyle']),
+    ));
+    _log('Texto dibujado.');
+  }
 
-    for (final d in drawables) {
-      if (d.id == id) return d;
+  void _modifyFromArgs(Map<String, dynamic> p) {
+    final hasX = p.containsKey('x');
+    final hasY = p.containsKey('y');
+    modifySelected(
+      color: p.containsKey('color') ? parseColor(p['color']) : null,
+      strokeColor: p.containsKey('strokeColor') ? parseColor(p['strokeColor']) : null,
+      strokeWidth: p.containsKey('strokeWidth') ? _num(p['strokeWidth'], 2) : null,
+      scale: p.containsKey('scale') ? _num(p['scale'], 1) : null,
+      moveTo: hasX || hasY
+          ? Offset(_num(p['x'], canvasWidth / 2), _num(p['y'], canvasHeight / 2))
+          : null,
+      fontSize: p.containsKey('fontSize') ? _num(p['fontSize'], 24) : null,
+      fontWeight: p.containsKey('fontWeight') ? parseFontWeight(p['fontWeight']) : null,
+      fontStyle: p.containsKey('fontStyle') ? parseFontStyle(p['fontStyle']) : null,
+      gradientColors: p.containsKey('gradientColors') ? parseGradientColors(p['gradientColors']) : null,
+    );
+  }
+
+  void _applyLocalPrompt(String raw) {
+    final text = raw.toLowerCase();
+    final color = _colorFromPrompt(text);
+    final gradient = _gradientFromPrompt(text);
+    final strokeWidth = _strokeWidthFromPrompt(text);
+    final scale = _scaleFromPrompt(text);
+    final pos = _positionFromPrompt(text);
+
+    if (text.contains('borra') || text.contains('elimina') || text.contains('delete') || text.contains('esborra')) {
+      deleteSelectedShape();
+      return;
     }
 
+    final wantsModify = selectedShape != null &&
+        (text.contains('cambia') || text.contains('canvia') || text.contains('modifica') || text.contains('hazlo') || text.contains('fes-lo') || text.contains('ponlo') || text.contains('posa') || text.contains('mueve') || text.contains('mou') || text.contains('agranda') || text.contains('reduce'));
+
+    if (wantsModify) {
+      modifySelected(
+        color: color,
+        strokeWidth: strokeWidth,
+        scale: scale,
+        moveTo: pos,
+        fontWeight: text.contains('negr') || text.contains('bold') ? FontWeight.bold : null,
+        fontStyle: text.contains('cursiv') || text.contains('italic') ? FontStyle.italic : null,
+        gradientColors: gradient,
+      );
+      return;
+    }
+
+    if (text.contains('texto') || text.contains('escribe') || text.contains('text') || text.contains('escriu')) {
+      final quoted = RegExp(r'["“](.*?)["”]').firstMatch(raw)?.group(1) ?? 'Texto';
+      addDrawable(TextElement(
+        text: quoted,
+        position: pos ?? Offset(canvasWidth / 2, canvasHeight / 2),
+        color: color ?? Colors.black,
+        fontSize: text.contains('grande') || text.contains('gran') ? 36 : 24,
+        fontWeight: text.contains('negr') || text.contains('bold') ? FontWeight.bold : FontWeight.normal,
+        fontStyle: text.contains('cursiv') || text.contains('italic') ? FontStyle.italic : FontStyle.normal,
+      ));
+      _log('Texto dibujado con intérprete local.');
+      return;
+    }
+
+    if (text.contains('line') || text.contains('línia') || text.contains('linea')) {
+      addDrawable(Line(
+        start: Offset(40, 40),
+        end: Offset(canvasWidth - 40, canvasHeight - 40),
+        color: color ?? Colors.black,
+        strokeWidth: strokeWidth ?? 3,
+      ));
+      _log('Línea dibujada con intérprete local.');
+      return;
+    }
+
+    if (text.contains('rect') || text.contains('cuadr') || text.contains('quadre') || text.contains('quadrat')) {
+      final size = text.contains('cuadr') || text.contains('quadrat') || text.contains('quadre') ? 150.0 : 220.0;
+      final center = pos ?? Offset(canvasWidth / 2, canvasHeight / 2);
+      addDrawable(Rectangle(
+        topLeft: Offset(center.dx - size / 2, center.dy - size / 2),
+        bottomRight: Offset(center.dx + size / 2, center.dy + size / 2),
+        color: color ?? Colors.green,
+        strokeWidth: strokeWidth ?? 2,
+        gradientColors: gradient,
+      ));
+      _log('Rectángulo/cuadrado dibujado con intérprete local.');
+      return;
+    }
+
+    if (text.contains('cercle') || text.contains('circulo') || text.contains('círculo') || text.contains('circle')) {
+      addDrawable(Circle(
+        center: pos ?? Offset(canvasWidth / 2, canvasHeight / 2),
+        radius: _radiusFromPrompt(text) ?? 60,
+        color: color ?? Colors.red,
+        strokeWidth: strokeWidth ?? 2,
+        gradientColors: gradient,
+      ));
+      _log('Círculo dibujado con intérprete local.');
+      return;
+    }
+
+    _log('No he entendido el prompt. Prueba: “dibuja un círculo rojo en el centro” o selecciona una figura y escribe “cámbiala a azul”.');
+  }
+
+  double _num(dynamic value, double fallback) {
+    if (value is num) return value.toDouble();
+    if (value is String) return double.tryParse(value.replaceAll(',', '.')) ?? fallback;
+    return fallback;
+  }
+
+  Color parseColor(dynamic value, {Color fallback = Colors.black}) {
+    if (value == null) return fallback;
+    final s = value.toString().toLowerCase().trim();
+    final named = <String, Color>{
+      'red': Colors.red, 'rojo': Colors.red, 'vermell': Colors.red, 'vermella': Colors.red,
+      'blue': Colors.blue, 'azul': Colors.blue, 'blau': Colors.blue, 'blava': Colors.blue,
+      'green': Colors.green, 'verde': Colors.green, 'verd': Colors.green, 'verda': Colors.green,
+      'yellow': Colors.yellow, 'amarillo': Colors.yellow, 'amarilla': Colors.yellow, 'groc': Colors.yellow, 'groga': Colors.yellow,
+      'black': Colors.black, 'negro': Colors.black, 'negra': Colors.black, 'negre': Colors.black,
+      'white': Colors.white, 'blanco': Colors.white, 'blanca': Colors.white,
+      'orange': Colors.orange, 'naranja': Colors.orange, 'taronja': Colors.orange,
+      'purple': Colors.purple, 'morado': Colors.purple, 'lila': Colors.purple, 'violeta': Colors.purple,
+      'pink': Colors.pink, 'rosa': Colors.pink,
+      'brown': Colors.brown, 'marron': Colors.brown, 'marrón': Colors.brown,
+      'grey': Colors.grey, 'gray': Colors.grey, 'gris': Colors.grey,
+    };
+    if (named.containsKey(s)) return named[s]!;
+    if (s.startsWith('#')) {
+      final hex = s.substring(1);
+      final parsed = int.tryParse(hex.length == 6 ? 'ff$hex' : hex, radix: 16);
+      if (parsed != null) return Color(parsed);
+    }
+    return fallback;
+  }
+
+  Color? _colorFromPrompt(String text) {
+    for (final word in ['rojo','vermell','red','azul','blau','blue','verde','verd','green','amarillo','groc','yellow','negro','negre','black','blanco','white','naranja','taronja','orange','morado','lila','purple','rosa','pink','marrón','marron','brown','gris','grey','gray']) {
+      if (text.contains(word)) return parseColor(word);
+    }
     return null;
   }
 
-  void _select(String id) {
-    selectedId = id;
-
-    for (final d in drawables) {
-      d.selected = d.id == id;
+  List<Color>? parseGradientColors(dynamic value) {
+    if (value is List) {
+      final colors = value.map((e) => parseColor(e)).toList();
+      return colors.length >= 2 ? colors : null;
     }
-
-    notifyListeners();
+    return null;
   }
 
-  String _guessColor(String text) {
-    if (text.contains('red')) return 'red';
-    if (text.contains('blue')) return 'blue';
-    if (text.contains('green')) return 'green';
-    if (text.contains('yellow')) return 'yellow';
-
-    return 'black';
-  }
-
-  String _guessFillColor(String text) {
-    if (text.contains('transparent')) {
-      return 'transparent';
+  List<Color>? _gradientFromPrompt(String text) {
+    if (!text.contains('gradient') && !text.contains('degrad')) return null;
+    final found = <Color>[];
+    for (final word in ['rojo','azul','verde','amarillo','naranja','morado','rosa','negro','blanco','vermell','blau','verd','groc','taronja']) {
+      if (text.contains(word)) found.add(parseColor(word));
     }
-
-    return _guessColor(text);
+    return found.length >= 2 ? found : [Colors.red, Colors.yellow];
   }
 
-  double _guessStrokeWidth(
-    String text, {
-    required double fallback,
-  }) {
-    final m = RegExp(r'(\d+)').firstMatch(text);
-
-    return m == null
-        ? fallback
-        : double.tryParse(m.group(1)!) ?? fallback;
+  double? _strokeWidthFromPrompt(String text) {
+    final match = RegExp(r'(grosor|gruix|contorno|stroke|l[ií]nea)\D*(\d+(?:[\.,]\d+)?)').firstMatch(text);
+    if (match != null) return double.tryParse(match.group(2)!.replaceAll(',', '.'));
+    if (text.contains('grues')) return 8;
+    if (text.contains('fino') || text.contains('fi')) return 1;
+    return null;
   }
 
-  void cancelRequests() {
-    _streamSubscription?.cancel();
+  double? _radiusFromPrompt(String text) {
+    final match = RegExp(r'(radio|radi)\D*(\d+(?:[\.,]\d+)?)').firstMatch(text);
+    if (match != null) return double.tryParse(match.group(2)!.replaceAll(',', '.'));
+    return null;
+  }
 
-    _httpClient?.close(force: true);
+  double? _scaleFromPrompt(String text) {
+    if (text.contains('doble') || text.contains('duplica')) return 2;
+    if (text.contains('mitad') || text.contains('meitat')) return 0.5;
+    if (text.contains('grande') || text.contains('gran') || text.contains('agranda')) return 1.4;
+    if (text.contains('peque') || text.contains('petit') || text.contains('reduce')) return 0.7;
+    return null;
+  }
 
-    _httpClient = HttpClient();
+  Offset? _positionFromPrompt(String text) {
+    if (text.contains('centro') || text.contains('centre') || text.contains('mitad') || text.contains('meitat')) {
+      return Offset(canvasWidth / 2, canvasHeight / 2);
+    }
+    if (text.contains('izquierda') || text.contains('esquerra')) return Offset(canvasWidth * 0.2, canvasHeight / 2);
+    if (text.contains('derecha') || text.contains('dreta')) return Offset(canvasWidth * 0.8, canvasHeight / 2);
+    if (text.contains('arriba') || text.contains('dalt')) return Offset(canvasWidth / 2, canvasHeight * 0.2);
+    if (text.contains('abajo') || text.contains('baix')) return Offset(canvasWidth / 2, canvasHeight * 0.8);
+    final pair = RegExp(r'(\d+(?:[\.,]\d+)?)\s*[, ]\s*(\d+(?:[\.,]\d+)?)').firstMatch(text);
+    if (pair != null) {
+      return Offset(
+        double.parse(pair.group(1)!.replaceAll(',', '.')),
+        double.parse(pair.group(2)!.replaceAll(',', '.')),
+      );
+    }
+    return null;
+  }
 
-    _ioClient = IOClient(_httpClient!);
+  FontWeight parseFontWeight(dynamic value) {
+    final s = value?.toString().toLowerCase() ?? '';
+    return s.contains('bold') || s.contains('negr') ? FontWeight.bold : FontWeight.normal;
+  }
 
-    _client = _ioClient;
-
-    setLoading(false);
+  FontStyle parseFontStyle(dynamic value) {
+    final s = value?.toString().toLowerCase() ?? '';
+    return s.contains('italic') || s.contains('cursiv') ? FontStyle.italic : FontStyle.normal;
   }
 }

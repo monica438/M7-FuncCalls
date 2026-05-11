@@ -1,7 +1,9 @@
+import 'dart:math';
+
 import 'package:flutter/cupertino.dart';
-import 'package:flutter/material.dart' show Colors, CustomPaint, LinearProgressIndicator, Size, Container, Border, BoxDecoration;
-import 'package:flutter_cupertino_desktop_kit/cdk.dart';
+import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
+
 import 'app_data.dart';
 import 'canvas_painter.dart';
 
@@ -16,7 +18,24 @@ class Layout extends StatefulWidget {
 
 class _LayoutState extends State<Layout> {
   final TextEditingController textController = TextEditingController();
-  final ScrollController scrollController = ScrollController();
+  final ScrollController responseController = ScrollController();
+  final random = Random();
+
+  final placeholders = const [
+    'Dibuja un círculo rojo en el centro',
+    'Haz un cuadrado azul con contorno grueso',
+    'Dibuja una línea verde en diagonal',
+    'Escribe "Hola" en negro y grande',
+    'Selecciona una figura y escribe: cámbiala a amarillo',
+    'Selecciona una figura y escribe: hazla más grande',
+  ];
+
+  @override
+  void dispose() {
+    textController.dispose();
+    responseController.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -25,131 +44,150 @@ class _LayoutState extends State<Layout> {
     return CupertinoPageScaffold(
       navigationBar: CupertinoNavigationBar(middle: Text(widget.title)),
       child: SafeArea(
-        child: Row(
+        child: Stack(
           children: [
-            Expanded(
-              flex: 3,
-              child: Container(
-                color: CupertinoColors.systemGrey6,
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Padding(
-                      padding: const EdgeInsets.all(12),
-                      child: Text(
-                        'Canvas ${appData.canvasWidth.toInt()}x${appData.canvasHeight.toInt()} · seleccionat: ${appData.selectedId ?? 'cap'}',
-                        style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
-                      ),
-                    ),
-                    Expanded(
-                      child: Center(
+            Row(
+              children: [
+                Expanded(
+                  flex: 2,
+                  child: LayoutBuilder(
+                    builder: (context, constraints) {
+                      appData.canvasWidth = constraints.maxWidth;
+                      appData.canvasHeight = constraints.maxHeight;
+
+                      return GestureDetector(
+                        onTapDown: (details) {
+                          appData.selectShapeAtPosition(details.localPosition);
+                        },
                         child: Container(
-                          width: appData.canvasWidth,
-                          height: appData.canvasHeight,
-                          decoration: BoxDecoration(
-                            color: Colors.white,
-                            border: Border.all(color: Colors.black12),
-                          ),
+                          width: double.infinity,
+                          height: double.infinity,
+                          color: CupertinoColors.systemGrey5,
                           child: CustomPaint(
-                            size: Size(appData.canvasWidth, appData.canvasHeight),
-                            painter: CanvasPainter(drawables: appData.drawables),
+                            painter: CanvasPainter(
+                              drawables: appData.drawables,
+                              selectedIndex: appData.selectedShapeIndex,
+                            ),
+                            child: const SizedBox.expand(),
                           ),
                         ),
-                      ),
-                    ),
-                    SizedBox(height: 105, child: _shapeStrip(appData)),
-                  ],
+                      );
+                    },
+                  ),
                 ),
-              ),
-            ),
-            Expanded(
-              flex: 2,
-              child: Column(
-                children: [
-                  if (appData.isLoading) const LinearProgressIndicator(),
-                  Expanded(
-                    child: Padding(
-                      padding: const EdgeInsets.all(12),
-                      child: CupertinoScrollbar(
-                        controller: scrollController,
-                        child: SingleChildScrollView(
-                          controller: scrollController,
-                          child: SizedBox(
-                            width: double.infinity,
-                            child: Text(appData.responseText, style: const TextStyle(fontSize: 14)),
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                  Padding(
-                    padding: const EdgeInsets.all(8.0),
-                    child: CDKFieldText(
-                      maxLines: 4,
-                      controller: textController,
-                      placeholder: 'Ex: dibuixa un cercle blau al centre amb contorn vermell de gruix 6',
-                      enabled: !appData.isLoading,
-                    ),
-                  ),
-                  Padding(
-                    padding: const EdgeInsets.all(12.0),
-                    child: Row(
+                Expanded(
+                  flex: 1,
+                  child: Container(
+                    color: CupertinoColors.white,
+                    child: Column(
                       children: [
+                        if (appData.selectedShape != null)
+                          Container(
+                            width: double.infinity,
+                            padding: const EdgeInsets.all(10),
+                            color: CupertinoColors.systemBlue.withOpacity(0.12),
+                            child: Row(
+                              children: [
+                                const Expanded(
+                                  child: Text(
+                                    'Figura seleccionada: escribe un prompt para modificarla.',
+                                    style: TextStyle(fontSize: 13),
+                                  ),
+                                ),
+                                CupertinoButton(
+                                  padding: EdgeInsets.zero,
+                                  minSize: 26,
+                                  onPressed: appData.deleteSelectedShape,
+                                  child: const Text(
+                                    'Borrar',
+                                    style: TextStyle(
+                                      color: CupertinoColors.systemRed,
+                                      fontSize: 13,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
                         Expanded(
-                          child: CDKButton(
-                            style: CDKButtonStyle.action,
-                            onPressed: appData.isLoading
-                                ? null
-                                : () {
-                                    appData.callWithCustomTools(userPrompt: textController.text);
-                                    textController.clear();
-                                  },
-                            child: const Text('Enviar'),
+                          child: Padding(
+                            padding: const EdgeInsets.all(12),
+                            child: CupertinoScrollbar(
+                              controller: responseController,
+                              child: SingleChildScrollView(
+                                controller: responseController,
+                                child: SizedBox(
+                                  width: double.infinity,
+                                  child: Text(
+                                    appData.responseText,
+                                    style: const TextStyle(fontSize: 15),
+                                  ),
+                                ),
+                              ),
+                            ),
                           ),
                         ),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: CDKButton(
-                            onPressed: appData.isLoading ? () => appData.cancelRequests() : null,
-                            child: const Text('Cancel·lar'),
+                        Padding(
+                          padding: const EdgeInsets.all(10),
+                          child: CupertinoTextField(
+                            controller: textController,
+                            maxLines: 5,
+                            minLines: 3,
+                            placeholder: placeholders[random.nextInt(placeholders.length)],
+                            enabled: !appData.isLoading,
+                            padding: const EdgeInsets.all(10),
+                            onSubmitted: (_) => _sendPrompt(appData),
+                          ),
+                        ),
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(10, 0, 10, 12),
+                          child: Row(
+                            children: [
+                              Expanded(
+                                child: CupertinoButton.filled(
+                                  padding: const EdgeInsets.symmetric(vertical: 10),
+                                  onPressed: appData.isLoading ? null : () => _sendPrompt(appData),
+                                  child: const Text('Enviar'),
+                                ),
+                              ),
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: CupertinoButton(
+                                  color: CupertinoColors.systemGrey4,
+                                  padding: const EdgeInsets.symmetric(vertical: 10),
+                                  onPressed: appData.isLoading ? appData.cancelRequests : null,
+                                  child: const Text(
+                                    'Cancelar',
+                                    style: TextStyle(color: CupertinoColors.black),
+                                  ),
+                                ),
+                              ),
+                            ],
                           ),
                         ),
                       ],
                     ),
                   ),
-                ],
-              ),
+                ),
+              ],
             ),
+            if (appData.isLoading)
+              Positioned.fill(
+                child: Container(
+                  color: CupertinoColors.systemGrey.withOpacity(0.35),
+                  child: const Center(child: CupertinoActivityIndicator(radius: 18)),
+                ),
+              ),
           ],
         ),
       ),
     );
   }
 
-  Widget _shapeStrip(AppData appData) {
-    if (appData.drawables.isEmpty) {
-      return const Padding(
-        padding: EdgeInsets.all(12),
-        child: Text('Encara no hi ha figures. Prova: “dibuixa una línia diagonal blava”.'),
-      );
-    }
-    return ListView.builder(
-      scrollDirection: Axis.horizontal,
-      itemCount: appData.drawables.length,
-      itemBuilder: (_, index) {
-        final d = appData.drawables[index];
-        final data = d.toJson();
-        return Container(
-          width: 210,
-          margin: const EdgeInsets.fromLTRB(12, 8, 0, 8),
-          padding: const EdgeInsets.all(8),
-          decoration: BoxDecoration(
-            color: d.selected ? CupertinoColors.systemYellow.withOpacity(0.25) : Colors.white,
-            border: Border.all(color: Colors.black12),
-          ),
-          child: Text('${data['id']}\n${data['type']}\n${data.toString()}', maxLines: 5, overflow: TextOverflow.ellipsis),
-        );
-      },
-    );
+  void _sendPrompt(AppData appData) {
+    final prompt = textController.text.trim();
+    if (prompt.isEmpty) return;
+    appData.callWithCustomTools(userPrompt: prompt);
+    textController.clear();
   }
 }
