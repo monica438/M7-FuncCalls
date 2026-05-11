@@ -51,6 +51,10 @@ class AppData extends ChangeNotifier {
     _client = _ioClient;
   }
 
+  // =========================================================
+  // STATE
+  // =========================================================
+
   void setLoading(bool value) {
     _isLoading = value;
     notifyListeners();
@@ -129,15 +133,15 @@ class AppData extends ChangeNotifier {
 
     final inset = sw / 2;
 
-    final maxW = math.max(
-      1,
+    final double maxW = math.max(
+      1.0,
       canvasWidth - inset * 2,
-    );
+    ).toDouble();
 
-    final maxH = math.max(
-      1,
+    final double maxH = math.max(
+      1.0,
       canvasHeight - inset * 2,
-    );
+    ).toDouble();
 
     final safeW = _clamp(
       w.abs(),
@@ -186,10 +190,10 @@ class AppData extends ChangeNotifier {
 
     final inset = sw / 2;
 
-    final maxRadius = math.max(
-      1,
+    final double maxRadius = math.max(
+      1.0,
       math.min(canvasWidth, canvasHeight) / 2 - inset,
-    );
+    ).toDouble();
 
     final safeRadius = _clamp(
       radius.abs(),
@@ -408,7 +412,7 @@ class AppData extends ChangeNotifier {
   }
 
   // =========================================================
-  // MAIN FUNCTION CALL
+  // MAIN FUNCTION
   // =========================================================
 
   Future<void> callWithCustomTools({
@@ -433,6 +437,7 @@ class AppData extends ChangeNotifier {
     final t = prompt.toLowerCase();
 
     final strokeColor = _guessColor(t);
+
     final fillColor = _guessFillColor(t);
 
     final strokeWidth = _guessStrokeWidth(
