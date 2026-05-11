@@ -1,42 +1,68 @@
+import 'dart:math' as math;
 import 'package:flutter/material.dart';
 
 Color parseColor(String? value, [Color fallback = Colors.black]) {
   if (value == null || value.trim().isEmpty) return fallback;
+
   final v = value.trim().toLowerCase();
+
   const named = {
     'black': Colors.black,
     'negre': Colors.black,
+    'negro': Colors.black,
+
     'white': Colors.white,
     'blanc': Colors.white,
+    'blanco': Colors.white,
+
     'red': Colors.red,
     'vermell': Colors.red,
+    'rojo': Colors.red,
+
     'green': Colors.green,
     'verd': Colors.green,
+    'verde': Colors.green,
+
     'blue': Colors.blue,
     'blau': Colors.blue,
+    'azul': Colors.blue,
+
     'yellow': Colors.yellow,
     'groc': Colors.yellow,
+    'amarillo': Colors.yellow,
+
     'orange': Colors.orange,
     'taronja': Colors.orange,
+    'naranja': Colors.orange,
+
     'purple': Colors.purple,
     'lila': Colors.purple,
+    'morado': Colors.purple,
+
     'pink': Colors.pink,
     'rosa': Colors.pink,
+
     'grey': Colors.grey,
     'gray': Colors.grey,
     'gris': Colors.grey,
+
     'transparent': Colors.transparent,
   };
+
   if (named.containsKey(v)) return named[v]!;
+
   final hex = v.replaceAll('#', '').replaceAll('0x', '');
+
   if (hex.length == 6) {
     final parsed = int.tryParse('ff$hex', radix: 16);
     if (parsed != null) return Color(parsed);
   }
+
   if (hex.length == 8) {
     final parsed = int.tryParse(hex, radix: 16);
     if (parsed != null) return Color(parsed);
   }
+
   return fallback;
 }
 
@@ -44,9 +70,13 @@ abstract class Drawable {
   String id;
   bool selected;
 
-  Drawable({required this.id, this.selected = false});
+  Drawable({
+    required this.id,
+    this.selected = false,
+  });
 
   void draw(Canvas canvas, Size size);
+
   Map<String, dynamic> toJson();
 
   Paint selectionPaint() => Paint()
@@ -59,6 +89,7 @@ abstract class Drawable {
 class LineDrawable extends Drawable {
   Offset start;
   Offset end;
+
   Color strokeColor;
   double strokeWidth;
 
@@ -77,7 +108,9 @@ class LineDrawable extends Drawable {
       ..color = strokeColor
       ..strokeWidth = strokeWidth
       ..strokeCap = StrokeCap.round;
+
     canvas.drawLine(start, end, paint);
+
     if (selected) {
       canvas.drawCircle(start, 5, selectionPaint());
       canvas.drawCircle(end, 5, selectionPaint());
@@ -93,19 +126,24 @@ class LineDrawable extends Drawable {
         'x2': end.dx,
         'y2': end.dy,
         'strokeWidth': strokeWidth,
-        'strokeColor': '#${strokeColor.value.toRadixString(16).padLeft(8, '0')}',
       };
 }
 
-enum FillGradientType { none, linear, radial }
+enum FillGradientType {
+  none,
+  linear,
+  radial,
+}
 
 FillGradientType parseGradientType(String? value) {
   switch ((value ?? '').toLowerCase()) {
     case 'linear':
     case 'lineal':
       return FillGradientType.linear;
+
     case 'radial':
       return FillGradientType.radial;
+
     default:
       return FillGradientType.none;
   }
@@ -113,9 +151,12 @@ FillGradientType parseGradientType(String? value) {
 
 class RectangleDrawable extends Drawable {
   Rect rect;
+
   Color strokeColor;
   double strokeWidth;
+
   Color fillColor;
+
   FillGradientType gradientType;
   Color gradientFrom;
   Color gradientTo;
@@ -134,12 +175,20 @@ class RectangleDrawable extends Drawable {
 
   @override
   void draw(Canvas canvas, Size size) {
-    final fillPaint = Paint()..style = PaintingStyle.fill;
+    final fillPaint = Paint()
+      ..style = PaintingStyle.fill;
+
     if (gradientType == FillGradientType.linear) {
-      fillPaint.shader = LinearGradient(colors: [gradientFrom, gradientTo]).createShader(rect);
+      fillPaint.shader = LinearGradient(
+        colors: [gradientFrom, gradientTo],
+      ).createShader(rect);
+
       canvas.drawRect(rect, fillPaint);
     } else if (gradientType == FillGradientType.radial) {
-      fillPaint.shader = RadialGradient(colors: [gradientFrom, gradientTo]).createShader(rect);
+      fillPaint.shader = RadialGradient(
+        colors: [gradientFrom, gradientTo],
+      ).createShader(rect);
+
       canvas.drawRect(rect, fillPaint);
     } else if (fillColor != Colors.transparent) {
       fillPaint.color = fillColor;
@@ -151,9 +200,13 @@ class RectangleDrawable extends Drawable {
         ..color = strokeColor
         ..style = PaintingStyle.stroke
         ..strokeWidth = strokeWidth;
+
       canvas.drawRect(rect, strokePaint);
     }
-    if (selected) canvas.drawRect(rect.inflate(4), selectionPaint());
+
+    if (selected) {
+      canvas.drawRect(rect.inflate(4), selectionPaint());
+    }
   }
 
   @override
@@ -164,19 +217,19 @@ class RectangleDrawable extends Drawable {
         'y': rect.top,
         'width': rect.width,
         'height': rect.height,
-        'strokeWidth': strokeWidth,
-        'strokeColor': '#${strokeColor.value.toRadixString(16).padLeft(8, '0')}',
-        'fillColor': '#${fillColor.value.toRadixString(16).padLeft(8, '0')}',
-        'gradientType': gradientType.name,
       };
 }
 
 class CircleDrawable extends Drawable {
   Offset center;
+
   double radius;
+
   Color strokeColor;
   double strokeWidth;
+
   Color fillColor;
+
   FillGradientType gradientType;
   Color gradientFrom;
   Color gradientTo;
@@ -196,13 +249,25 @@ class CircleDrawable extends Drawable {
 
   @override
   void draw(Canvas canvas, Size size) {
-    final bounds = Rect.fromCircle(center: center, radius: radius);
-    final fillPaint = Paint()..style = PaintingStyle.fill;
+    final bounds = Rect.fromCircle(
+      center: center,
+      radius: radius,
+    );
+
+    final fillPaint = Paint()
+      ..style = PaintingStyle.fill;
+
     if (gradientType == FillGradientType.linear) {
-      fillPaint.shader = LinearGradient(colors: [gradientFrom, gradientTo]).createShader(bounds);
+      fillPaint.shader = LinearGradient(
+        colors: [gradientFrom, gradientTo],
+      ).createShader(bounds);
+
       canvas.drawCircle(center, radius, fillPaint);
     } else if (gradientType == FillGradientType.radial) {
-      fillPaint.shader = RadialGradient(colors: [gradientFrom, gradientTo]).createShader(bounds);
+      fillPaint.shader = RadialGradient(
+        colors: [gradientFrom, gradientTo],
+      ).createShader(bounds);
+
       canvas.drawCircle(center, radius, fillPaint);
     } else if (fillColor != Colors.transparent) {
       fillPaint.color = fillColor;
@@ -214,9 +279,17 @@ class CircleDrawable extends Drawable {
         ..color = strokeColor
         ..style = PaintingStyle.stroke
         ..strokeWidth = strokeWidth;
+
       canvas.drawCircle(center, radius, strokePaint);
     }
-    if (selected) canvas.drawCircle(center, radius + 4, selectionPaint());
+
+    if (selected) {
+      canvas.drawCircle(
+        center,
+        radius + 4,
+        selectionPaint(),
+      );
+    }
   }
 
   @override
@@ -226,19 +299,20 @@ class CircleDrawable extends Drawable {
         'cx': center.dx,
         'cy': center.dy,
         'radius': radius,
-        'strokeWidth': strokeWidth,
-        'strokeColor': '#${strokeColor.value.toRadixString(16).padLeft(8, '0')}',
-        'fillColor': '#${fillColor.value.toRadixString(16).padLeft(8, '0')}',
-        'gradientType': gradientType.name,
       };
 }
 
 class TextDrawable extends Drawable {
   String text;
+
   Offset position;
+
   Color color;
+
   double fontSize;
+
   String fontFamily;
+
   bool bold;
   bool italic;
 
@@ -263,15 +337,36 @@ class TextDrawable extends Drawable {
           color: color,
           fontSize: fontSize,
           fontFamily: fontFamily,
-          fontWeight: bold ? FontWeight.bold : FontWeight.normal,
-          fontStyle: italic ? FontStyle.italic : FontStyle.normal,
+          fontWeight: bold
+              ? FontWeight.bold
+              : FontWeight.normal,
+          fontStyle: italic
+              ? FontStyle.italic
+              : FontStyle.normal,
         ),
       ),
       textDirection: TextDirection.ltr,
     )..layout();
-    textPainter.paint(canvas, position);
+
+    final safePosition = Offset(
+      position.dx.clamp(
+        0,
+        math.max(0, size.width - textPainter.width),
+      ).toDouble(),
+
+      position.dy.clamp(
+        0,
+        math.max(0, size.height - textPainter.height),
+      ).toDouble(),
+    );
+
+    textPainter.paint(canvas, safePosition);
+
     if (selected) {
-      canvas.drawRect(position & textPainter.size, selectionPaint());
+      canvas.drawRect(
+        safePosition & textPainter.size,
+        selectionPaint(),
+      );
     }
   }
 
@@ -282,10 +377,5 @@ class TextDrawable extends Drawable {
         'text': text,
         'x': position.dx,
         'y': position.dy,
-        'color': '#${color.value.toRadixString(16).padLeft(8, '0')}',
-        'fontSize': fontSize,
-        'fontFamily': fontFamily,
-        'bold': bold,
-        'italic': italic,
       };
 }

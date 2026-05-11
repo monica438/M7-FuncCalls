@@ -8,9 +8,16 @@ class CanvasPainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
+    canvas.save();
+
+    // Impide pintar fuera del canvas
+    canvas.clipRect(Offset.zero & size);
+
     for (final drawable in drawables) {
       drawable.draw(canvas, size);
     }
+
+    canvas.restore();
   }
 
   @override
